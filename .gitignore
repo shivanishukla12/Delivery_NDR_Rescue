@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.local
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/pilot_pack/dellivery_pack_v1.zip
+*.log
+.DS_Store
+Thumbs.db
