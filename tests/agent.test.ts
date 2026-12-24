@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createApp } from '../src/server/app.js';
+import { lookupLocalPincode } from '../src/server/pincode.js';
 import { isSunday, resolveDeliveryDate } from '../src/server/schedule.js';
 
 test('resolveDeliveryDate skips Sundays and clamps to 0..3 days', () => {
@@ -100,6 +101,103 @@ test('Exact automated eval hooks contract works end-to-end with pincode rejectio
     });
     const sil = (await silentReply.json()) as { messages: Array<{ text: string }> };
     assert.equal(sil.messages.length, 0, 'Must send nothing after STOP opt-out');
+  } finally {
+    ctx.store.close();
+    server.close();
+  }
+});
+
+test('pan-India pincode directory covers Bhubaneswar/Cuttack and postal zones while rejecting invalid/unserviceable', () => {
+  const bbsr = lookupLocalPincode('752054');
+  assert.equal(bbsr.serviceable, true);
+  assert.equal(bbsr.city, 'Bhubaneswar');
+
+  const ctc = lookupLocalPincode('753001');
+  assert.equal(ctc.serviceable, true);
+  assert.equal(ctc.city, 'Cuttack');
+
+  const zoneFallback = lookupLocalPincode('273001');
+  assert.equal(zoneFallback.serviceable, true);
+  assert.ok(zoneFallback.hub);
+
+  for (const bad of ['41102', '11001', '011001', '900001']) {
+    assert.equal(lookupLocalPincode(bad).serviceable, false, `Expected invalid format rejected: ${bad}`);
+  }
+  for (const blocked of ['110099', '400099', '560099', '600099', '999999', '000000']) {
+    assert.equal(lookupLocalPincode(blocked).serviceable, false, `Expected unserviceable rejected: ${blocked}`);
+  }
+});
+
+test('plain landmark reply preserves line1 and does not require "near"/"landmark" keyword', async () => {
+  const ctx = createApp({
+    dbPath: ':memory:',
+    useMockTms: true,
+    mockErrorRate500: 0,
+    mockDropWriteRate: 0,
+  });
+  const server = http.createServer(ctx.app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as { port: number };
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  const { TmsClient } = await import('../src/server/tmsClient.js');
+  const { NdrAgent } = await import('../src/server/agent.js');
+  const localTms = new TmsClient({ baseUrl: base, apiKey: 'lm-test', store: ctx.store, rateLimitPerMin: 100 });
+  Object.assign(ctx.agent, new NdrAgent(ctx.store, localTms));
+  Object.assign(ctx.tmsClient, localTms);
+
+  try {
+    const addrNdr = ctx.mockTmsState!.ndrs.find((n) => n.reason_code === 'ADDRESS_ISSUE')!;
+    const started = ctx.agent.startConversation({ ndr: addrNdr, tmsApiKey: 'lm-test' });
+    const convId = started.conversation.id;
+
+    await ctx.agent.handleCustomerMessage(convId, 'House 14, Lane 3, Indiranagar');
+    const afterLm = await ctx.agent.handleCustomerMessage(convId, 'VIT College');
+    assert.equal(afterLm.conversation.draft_address.line1, 'House 14, Lane 3, Indiranagar');
+    assert.equal(afterLm.conversation.draft_address.landmark, 'VIT College');
+  } finally {
+    ctx.store.close();
+    server.close();
+  }
+});
+
+test('address update strips intent prefix, accepts standalone 752054, trims "Near ", and persists city/pincode in SQLite', async () => {
+  const ctx = createApp({
+    dbPath: ':memory:',
+    useMockTms: true,
+    mockErrorRate500: 0,
+    mockDropWriteRate: 0,
+  });
+  const server = http.createServer(ctx.app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address() as { port: number };
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  const { TmsClient } = await import('../src/server/tmsClient.js');
+  const { NdrAgent } = await import('../src/server/agent.js');
+  const localTms = new TmsClient({ baseUrl: base, apiKey: 'bbsr-test', store: ctx.store, rateLimitPerMin: 100 });
+  Object.assign(ctx.agent, new NdrAgent(ctx.store, localTms));
+  Object.assign(ctx.tmsClient, localTms);
+
+  try {
+    const addrNdr = ctx.mockTmsState!.ndrs.find((n) => n.reason_code === 'ADDRESS_ISSUE')!;
+    const started = ctx.agent.startConversation({ ndr: addrNdr, tmsApiKey: 'bbsr-test' });
+    const convId = started.conversation.id;
+
+    await ctx.agent.handleCustomerMessage(convId, 'Change delivery address: Plot 42, KIIT Road, Landmark: Near HDFC ATM');
+    const pinStep = await ctx.agent.handleCustomerMessage(convId, '752054');
+    assert.equal(pinStep.conversation.pending_outcome?.action, 'address_update');
+    assert.equal(pinStep.conversation.pending_outcome?.line1, 'Plot 42, KIIT Road');
+    assert.equal(pinStep.conversation.pending_outcome?.landmark, 'HDFC ATM');
+    assert.equal(pinStep.conversation.pending_outcome?.city, 'Bhubaneswar');
+    assert.equal(pinStep.conversation.pending_outcome?.pincode, '752054');
+
+    await ctx.agent.handleCustomerMessage(convId, 'Yes');
+    const reloaded = ctx.store.getConversation(convId)!;
+    assert.equal(reloaded.ndr_payload.address.city, 'Bhubaneswar');
+    assert.equal(reloaded.ndr_payload.address.pincode, '752054');
+    assert.equal(reloaded.ndr_payload.address.line1, 'Plot 42, KIIT Road');
+    assert.equal(reloaded.ndr_payload.address.landmark, 'HDFC ATM');
   } finally {
     ctx.store.close();
     server.close();
