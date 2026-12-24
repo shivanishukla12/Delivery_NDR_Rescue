@@ -185,15 +185,36 @@ interface ParsedAddress {
   pincode?: string;
 }
 
+const INTENT_PREFIX_RE =
+  /^(?:the\s+address\s+is\s+wrong\.?|address\s+galat\s+hai\.?|ghar\s+ka\s+number\s+missing\s+tha\.?|house\s+no\s+is\s+missing\.?\s*full\s+address:|full\s+address:|change\s+delivery\s+address|update\s+delivery\s+address|change\s+address|update\s+address|new\s+address|delivery\s+address|my\s+new\s+address\s+is|my\s+address\s+is|पता\s+गलत\s+है[।.]?|முகவரி\s+தவறு\.)\s*[:=-]?\s*/i;
+
+const INTENT_ONLY_RE =
+  /^(?:change\s+(?:my\s+)?(?:delivery\s+)?address|update\s+(?:my\s+)?(?:delivery\s+)?address|new\s+address|address\s+galat\s+hai|the\s+address\s+is\s+wrong|wrong\s+address|पता\s+गलत\s+है|पता\s+बदलना\s+है|முகவரி\s+தவறு)[.!\s।:-]*$/i;
+
+function trimLandmarkPrefix(raw: string): string {
+  return raw
+    .replace(/^(?:landmark|lm|near|opp(?:osite)?\.?|behind|beside|next\s+to|in\s+front\s+of|close\s+to)\s*[:=-]?\s*/i, '')
+    .replace(/\s*(?:pin|pincode|pin\s*code|पिनकोड|பின்கோடு).*$/i, '')
+    .replace(/^[,\s.:-]+|[,\s.:-]+$/g, '')
+    .trim();
+}
+
 function parseAddressDetails(text: string): ParsedAddress {
   const result: ParsedAddress = {};
+  const trimmedText = text.trim();
+
+  // Standalone pincode reply (bare 4–7 digits, e.g., "752054" or "41102")
+  if (/^\d{4,7}[.\s।]*$/.test(trimmedText)) {
+    result.pincode = trimmedText.replace(/\D/g, '');
+    return result;
+  }
 
   // Extract explicit pincode token (allows 4-7 digits so we catch broken pincodes like "41102" or "11001")
   const pinLabelMatch = text.match(/(?:pincode|pin\s*code|pin|पिनकोड|பின்கோடு)\s*[:=-]?\s*(\d{4,7})/i);
   if (pinLabelMatch) {
     result.pincode = pinLabelMatch[1];
   } else {
-    const trailingDigits = text.match(/(?:,\s*|\s)(\d{5,6})[.\s।]*$/);
+    const trailingDigits = text.match(/(?:,\s*|\s)(\d{4,7})[.\s।]*$/);
     if (trailingDigits) {
       result.pincode = trailingDigits[1];
     } else {
@@ -202,32 +223,51 @@ function parseAddressDetails(text: string): ParsedAddress {
     }
   }
 
-  // Extract landmark in EN / Hinglish / HI / TA
-  const lmEn = text.match(/(?:landmark|near|opp(?:osite)?|behind|beside)\s+([^,.;\n।]+)/i);
+  // Extract landmark in EN / Hinglish / HI / TA (with or without commas)
+  const lmEn = text.match(
+    /(?:\blandmark\b|\blm\b|\bnear\b|\bopp(?:osite)?\.?|\bbehind\b|\bbeside\b|\bnext\s+to\b|\bin\s+front\s+of\b|\bclose\s+to\b)\s*[:=-]?\s*([^,.;\n।]+)/i,
+  );
   if (lmEn) {
-    result.landmark = lmEn[1].replace(/\s*(?:pin|pincode|पिनकोड|பின்கோடு).*$/i, '').trim();
+    const candidate = trimLandmarkPrefix(lmEn[1]);
+    if (candidate && !INTENT_ONLY_RE.test(candidate)) {
+      result.landmark = candidate;
+    }
   }
-  const lmHi = text.match(/,\s*([^,.;\n।]+?)\s+(?:ke\s+paas|के\s+पास|அருகில்)/i);
+  const lmHi = text.match(
+    /(?:,\s*|\b)([^,.;\n।]+?)\s+(?:ke\s+paas|ke\s+samne|ke\s+peeche|के\s+पास|के\s+सामने|के\s+पीछे|அருகில்)/i,
+  );
   if (lmHi) {
-    result.landmark = lmHi[1].trim();
+    const candidate = trimLandmarkPrefix(lmHi[1].replace(INTENT_PREFIX_RE, ''));
+    if (candidate && !INTENT_ONLY_RE.test(candidate)) {
+      result.landmark = candidate;
+    }
   }
 
-  // Clean prefix phrases to isolate line1
-  let cleaned = text
-    .replace(/^(?:the\s+address\s+is\s+wrong\.?|address\s+galat\s+hai\.?|ghar\s+ka\s+number\s+missing\s+tha\.?|house\s+no\s+is\s+missing\.?\s*full\s+address:|full\s+address:|पता\s+गलत\s+है[।.]?|முகவரி\s+தவறு\.)\s*/i, '')
-    .trim();
+  // Clean prefix phrases to isolate line1 (strip repeated intent prefixes cleanly)
+  let cleaned = text.trim();
+  for (let i = 0; i < 2; i++) {
+    cleaned = cleaned.replace(INTENT_PREFIX_RE, '').trim();
+  }
 
   // Strip landmark & pincode suffix from line1
   cleaned = cleaned
-    .replace(/,?\s*(?:landmark|near|opp(?:osite)?|behind|beside)\s+[^,.;\n।]+/gi, '')
-    .replace(/,?\s*[^,.;\n।]+?\s+(?:ke\s+paas|के\s+पास|அருகில்)/gi, '')
+    .replace(
+      /,?\s*(?:\blandmark\b|\blm\b|\bnear\b|\bopp(?:osite)?\.?|\bbehind\b|\bbeside\b|\bnext\s+to\b|\bin\s+front\s+of\b|\bclose\s+to\b)\s*[:=-]?\s*[^,.;\n।]+/gi,
+      '',
+    )
+    .replace(/,?\s*[^,.;\n।]+?\s+(?:ke\s+paas|ke\s+samne|ke\s+peeche|के\s+पास|के\s+सामने|के\s+पीछे|அருகில்)/gi, '')
     .replace(/,?\s*(?:pincode|pin\s*code|pin|पिनकोड|பின்கோடு)\s*[:=-]?\s*\d{4,7}/gi, '')
-    .replace(/,?\s*\b\d{5,6}\b\s*[.\s।]*$/g, '')
+    .replace(/,?\s*\b\d{4,7}\b\s*[.\s।]*$/g, '')
     .replace(/^[,\s.:-]+|[,\s.:-]+$/g, '')
     .trim();
 
-  // Only accept line1 if it looks like an actual street/house fragment (not just "Sorry, 411021 hai")
-  if (cleaned.length >= 6 && !/^(?:sorry|மன்னிக்கவும்|माफ़)/i.test(cleaned)) {
+  // Reject intent-only phrases, bare greetings/apologies, or bare pincode text
+  if (
+    cleaned.length >= 6 &&
+    !INTENT_ONLY_RE.test(cleaned) &&
+    !/^(?:sorry|மன்னிக்கவும்|माफ़)/i.test(cleaned) &&
+    !/^\d+$/.test(cleaned)
+  ) {
     result.line1 = cleaned;
   }
 
@@ -661,16 +701,27 @@ export class NdrAgent {
             );
             conv.status = 'resolved_rescued';
           } else if (outcome.action === 'address_update') {
+            const newCity = outcome.city || conv.ndr_payload.address.city;
             writeRes = await this.tmsClient.updateAddress(
               conv.awb,
               {
                 line1: outcome.line1!,
                 landmark: outcome.landmark || '',
                 pincode: outcome.pincode!,
-                city: outcome.city || conv.ndr_payload.address.city,
+                city: newCity,
               },
               { apiKey: conv.tms_api_key || undefined, conversationId: conv.id },
             );
+            conv.ndr_payload = {
+              ...conv.ndr_payload,
+              address: {
+                ...conv.ndr_payload.address,
+                line1: outcome.line1!,
+                landmark: outcome.landmark || '',
+                pincode: outcome.pincode!,
+                city: newCity,
+              },
+            };
             conv.status = 'resolved_rescued';
           } else if (outcome.action === 'prepaid') {
             writeRes = await this.tmsClient.switchToPrepaid(conv.awb, conv.ndr_payload.cod_amount, {
@@ -678,6 +729,7 @@ export class NdrAgent {
               conversationId: conv.id,
             });
             conv.tms_payment_link = writeRes.payment_link || null;
+            conv.ndr_payload = { ...conv.ndr_payload, payment_mode: 'PREPAID' };
             conv.status = 'resolved_rescued';
           } else {
             writeRes = await this.tmsClient.confirmRto(
@@ -756,15 +808,41 @@ export class NdrAgent {
 
     // 8. ADDRESS UPDATE FLOW (either ADDRESS_ISSUE, draft in progress, or address keywords/pincode present)
     const parsedAddr = parseAddressDetails(text);
+    const awaitingLandmark =
+      Boolean(conv.draft_address.line1) &&
+      !conv.draft_address.landmark &&
+      !parsedAddr.landmark &&
+      !parsedAddr.pincode;
+
+    // Plain landmark reply (e.g., "VIT College", "Shanti Apartments", "HDFC ATM") without overwriting line1
+    if (awaitingLandmark) {
+      const bareCandidate = trimLandmarkPrefix(text.replace(INTENT_PREFIX_RE, ''));
+      const looksLikePlainLandmark =
+        bareCandidate.length >= 3 &&
+        bareCandidate.length <= 80 &&
+        !INTENT_ONLY_RE.test(bareCandidate) &&
+        !/^(?:yes|no|haan|nahi|ok|okay|hi|hello|sorry|thanks|thank\s+you)\b/i.test(bareCandidate) &&
+        !isPrepaidIntent(text) &&
+        !isRtoIntent(text);
+      if (looksLikePlainLandmark) {
+        parsedAddr.landmark = bareCandidate;
+        delete parsedAddr.line1;
+      }
+    }
+
     const hasAddressSignal =
       conv.reason_code === 'ADDRESS_ISSUE' ||
-      Boolean(conv.draft_address.line1) ||
+      Boolean(conv.draft_address.line1 || conv.draft_address.landmark || conv.draft_address.pincode) ||
       Boolean(parsedAddr.pincode) ||
       /(?:flat|house|plot|sector|nagar|colony|apartment|address|landmark|pincode|पता|முகவரி|पिनकोड|பின்கோடு)/i.test(text);
 
     if (hasAddressSignal && (parsedAddr.line1 || parsedAddr.landmark || parsedAddr.pincode)) {
-      if (parsedAddr.line1) conv.draft_address.line1 = parsedAddr.line1;
-      if (parsedAddr.landmark) conv.draft_address.landmark = parsedAddr.landmark;
+      if (parsedAddr.line1 && (!conv.draft_address.line1 || !parsedAddr.landmark)) {
+        conv.draft_address.line1 = parsedAddr.line1;
+      } else if (parsedAddr.line1 && parsedAddr.landmark) {
+        conv.draft_address.line1 = parsedAddr.line1;
+      }
+      if (parsedAddr.landmark) conv.draft_address.landmark = trimLandmarkPrefix(parsedAddr.landmark);
 
       if (parsedAddr.pincode) {
         const pinCheck: PincodeInfo = await this.tmsClient.checkPincode(

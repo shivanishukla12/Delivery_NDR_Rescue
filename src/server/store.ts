@@ -236,6 +236,7 @@ export class AppStore {
         pending_outcome_json = excluded.pending_outcome_json,
         draft_address_json = excluded.draft_address_json,
         draft_slot_json = excluded.draft_slot_json,
+        ndr_payload_json = excluded.ndr_payload_json,
         llm_calls = excluded.llm_calls,
         whatsapp_messages_sent = excluded.whatsapp_messages_sent,
         updated_at = excluded.updated_at,
