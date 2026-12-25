@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: dellivery-ndr-rescue
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENABLE_EVAL_HOOKS
+        value: "true"
+      - key: USE_MOCK_TMS
+        value: "true"
+      - key: TMS_BASE_URL
+        value: "http://127.0.0.1:10000"
+      - key: PORT
+        value: "10000"
+      - key: ENABLE_WORKER
+        value: "true"
