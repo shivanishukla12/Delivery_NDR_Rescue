@@ -4,7 +4,6 @@ import {
   BarChart3,
   CheckCircle2,
   Play,
-  RefreshCw,
   Settings2,
   ShieldCheck,
 } from 'lucide-react';
@@ -18,11 +17,12 @@ import type { ChatMessage, Conversation, OpsMetrics, TimelineEvent, VoiceCallRec
 
 const OPERATORS = ['Fatima (NDR Desk)', 'Rohan (NDR Desk)', 'Meera (Escalations)', 'Arjun (Pilot Ops)'];
 
-function shiftGreeting(fullName: string) {
-  const first = fullName.split(/\s+/)[0] || 'Team';
-  const hr = new Date().getHours();
-  const part = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
-  return `${part}, ${first}`;
+function timeOfDayLabel(date: Date = new Date()): string {
+  const hr = date.getHours();
+  if (hr >= 5 && hr <= 11) return 'Morning';
+  if (hr >= 12 && hr <= 16) return 'Afternoon';
+  if (hr >= 17 && hr <= 20) return 'Evening';
+  return 'Night';
 }
 
 export default function App() {
@@ -36,6 +36,7 @@ export default function App() {
   const [brands, setBrands] = useState<string[]>([]);
   const [healthLabel, setHealthLabel] = useState('Sandbox');
   const [focusAttempt2, setFocusAttempt2] = useState(false);
+  const [dayPart, setDayPart] = useState<string>(() => timeOfDayLabel());
   const [operatorName, setOperatorName] = useState<string>(() => {
     try {
       return localStorage.getItem('dellivery_ops_name') || OPERATORS[0];
@@ -62,6 +63,12 @@ export default function App() {
   const showToast = useCallback((msg: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ msg, kind });
     setTimeout(() => setToast(null), 3000);
+  }, []);
+
+  // Keep time-of-day label synced to local clock
+  useEffect(() => {
+    const id = window.setInterval(() => setDayPart(timeOfDayLabel()), 60_000);
+    return () => window.clearInterval(id);
   }, []);
 
   // Press "/" to jump straight to queue search
@@ -199,6 +206,8 @@ export default function App() {
     }
   };
 
+  const savedToday = metrics && metrics.rescued > 0 ? ` · ${metrics.rescued} saved today` : '';
+
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-[#F6F3ED] text-[#22201C]">
       {/* Top Bar */}
@@ -217,7 +226,7 @@ export default function App() {
               </span>
             </div>
             <p className="text-[11px] text-[#6B655B] mt-0.5">
-              {shiftGreeting(operatorName)} · Gurugram desk
+              {dayPart} · {operatorName} · Gurugram shift{savedToday}
             </p>
           </div>
         </div>
@@ -252,13 +261,6 @@ export default function App() {
             className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded border border-[#D8D1C4] bg-[#FCFBF8] hover:bg-[#F6F3ED] text-[#3A352D] cursor-pointer"
           >
             <Settings2 className="w-3.5 h-3.5 text-[#1B4D3E]" /> Brands
-          </button>
-          <button
-            onClick={() => void refreshList()}
-            title="Refresh queue"
-            className="p-1.5 rounded border border-[#D8D1C4] bg-[#FCFBF8] hover:bg-[#F6F3ED] text-[#3A352D] cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => setSimOpen(true)}
