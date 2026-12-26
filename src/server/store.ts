@@ -58,6 +58,7 @@ export class AppStore {
         reminder_count INTEGER NOT NULL DEFAULT 0,
         opt_out INTEGER NOT NULL DEFAULT 0,
         tms_api_key TEXT,
+        tms_base_url TEXT,
         tms_write_status TEXT NOT NULL DEFAULT 'none',
         tms_payment_link TEXT,
         last_idempotency_key TEXT,
@@ -157,6 +158,12 @@ export class AppStore {
         created_at TEXT NOT NULL
       );
     `);
+
+    // Safe migration for existing databases created before tms_base_url was added
+    const cols = this.db.prepare('PRAGMA table_info(conversations)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'tms_base_url')) {
+      this.db.exec('ALTER TABLE conversations ADD COLUMN tms_base_url TEXT');
+    }
   }
 
   private seedDefaultBrands() {
@@ -193,6 +200,7 @@ export class AppStore {
       reminder_count: Number(row.reminder_count),
       opt_out: Boolean(row.opt_out),
       tms_api_key: row.tms_api_key ? String(row.tms_api_key) : null,
+      tms_base_url: row.tms_base_url ? String(row.tms_base_url) : null,
       tms_write_status: (row.tms_write_status as ConversationState['tms_write_status']) || 'none',
       tms_payment_link: row.tms_payment_link ? String(row.tms_payment_link) : null,
       last_idempotency_key: row.last_idempotency_key ? String(row.last_idempotency_key) : null,
@@ -215,12 +223,12 @@ export class AppStore {
     const stmt = this.db.prepare(`
       INSERT INTO conversations (
         id, awb, ndr_id, brand, reason_code, attempt_no, language, status,
-        takeover_active, takeover_agent, reminder_count, opt_out, tms_api_key,
+        takeover_active, takeover_agent, reminder_count, opt_out, tms_api_key, tms_base_url,
         tms_write_status, tms_payment_link, last_idempotency_key, outcome_action,
         pending_outcome_json, draft_address_json, draft_slot_json, ndr_payload_json,
         llm_calls, whatsapp_messages_sent, created_at, updated_at, resolved_at,
         first_outbound_at, last_customer_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         language = excluded.language,
         status = excluded.status,
@@ -229,6 +237,7 @@ export class AppStore {
         reminder_count = excluded.reminder_count,
         opt_out = excluded.opt_out,
         tms_api_key = excluded.tms_api_key,
+        tms_base_url = excluded.tms_base_url,
         tms_write_status = excluded.tms_write_status,
         tms_payment_link = excluded.tms_payment_link,
         last_idempotency_key = excluded.last_idempotency_key,
@@ -258,6 +267,7 @@ export class AppStore {
       conv.reminder_count,
       conv.opt_out ? 1 : 0,
       conv.tms_api_key,
+      conv.tms_base_url,
       conv.tms_write_status,
       conv.tms_payment_link,
       conv.last_idempotency_key,

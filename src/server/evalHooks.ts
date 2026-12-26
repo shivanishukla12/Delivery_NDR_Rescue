@@ -24,13 +24,39 @@ export function createEvalHooksRouter(agent: NdrAgent, tmsClient: TmsClient): ex
         return;
       }
 
-      const ndr = await tmsClient.getNdrByAwb(awb, tmsApiKey);
+      let ndr = null;
+      try {
+        ndr = await tmsClient.getNdrByAwb(awb, tmsApiKey);
+      } catch (err) {
+        console.warn(
+          `[eval] Primary TMS lookup failed for ${awb}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+      let tmsBaseUrl: string | undefined;
+
+      const evalBase = config.evalTmsBaseUrl;
+      if (!ndr && evalBase && evalBase !== tmsClient.getBaseUrl()) {
+        try {
+          const remoteNdr = await tmsClient.getNdrByAwb(awb, tmsApiKey, evalBase);
+          if (remoteNdr) {
+            ndr = remoteNdr;
+            tmsBaseUrl = evalBase;
+          }
+        } catch (err) {
+          console.warn(
+            `[eval] Fallback fetch from EVAL_TMS_BASE_URL failed for ${awb}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      }
+
       if (!ndr) {
         res.status(404).json({ error: `NDR not found in TMS for AWB ${awb}` });
         return;
       }
 
-      const result = agent.startConversation({ ndr, tmsApiKey });
+      const result = agent.startConversation({ ndr, tmsApiKey, tmsBaseUrl });
       res.status(200).json({
         conversation_id: result.conversation.id,
         messages: result.replies.map((r) => ({ text: r.text })),

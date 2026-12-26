@@ -90,6 +90,7 @@ export interface ConversationState {
   reminder_count: number;
   opt_out: boolean;
   tms_api_key: string | null;
+  tms_base_url: string | null;
   tms_write_status: 'pending' | 'synced' | 'failed' | 'none';
   tms_payment_link: string | null;
   last_idempotency_key: string | null;

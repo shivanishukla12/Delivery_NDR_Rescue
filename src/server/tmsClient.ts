@@ -101,6 +101,7 @@ export class TmsClient {
     path: string,
     opts: {
       apiKey?: string;
+      baseUrl?: string;
       body?: Record<string, unknown>;
       idempotencyKey?: string;
       awb?: string;
@@ -108,6 +109,7 @@ export class TmsClient {
     } = {},
   ): Promise<{ status: number; data: T; attempts: number }> {
     const apiKey = opts.apiKey || this.defaultApiKey;
+    const baseUrl = (opts.baseUrl || this.baseUrl).replace(/\/+$/, '');
     const limiter = this.getLimiter(apiKey);
     let lastError: unknown;
 
@@ -129,7 +131,7 @@ export class TmsClient {
       }
 
       try {
-        const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        const res = await this.fetchImpl(`${baseUrl}${path}`, {
           method,
           headers,
           body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -193,24 +195,36 @@ export class TmsClient {
   }
 
   /**
-   * Fetches all paginated NDR events (50 per page by default).
-   * Handles common response shapes defensively (`items`, `data`, `ndrs`, `results`).
+   * Lists open NDR events using the live sandbox contract:
+   * GET /v1/ndr?status=open&page=1&per_page=50
+   * Respects explicit `next_page: null` to stop pagination cleanly.
    */
-  async listAllNdrs(opts?: { apiKey?: string; pageSize?: number; maxPages?: number }): Promise<NdrEvent[]> {
+  async listAllNdrs(opts?: {
+    apiKey?: string;
+    baseUrl?: string;
+    pageSize?: number;
+    maxPages?: number;
+    status?: string;
+  }): Promise<NdrEvent[]> {
     const pageSize = opts?.pageSize ?? 50;
     const maxPages = opts?.maxPages ?? 50;
+    const status = opts?.status ?? 'open';
     const results: NdrEvent[] = [];
 
     for (let page = 1; page <= maxPages; page++) {
       const { data } = await this.requestJson<Record<string, unknown>>(
         'GET',
-        `/v1/ndrs?page=${page}&page_size=${pageSize}`,
-        { apiKey: opts?.apiKey },
+        `/v1/ndr?status=${encodeURIComponent(status)}&page=${page}&per_page=${pageSize}`,
+        { apiKey: opts?.apiKey, baseUrl: opts?.baseUrl },
       );
 
       const batch = (data.items || data.data || data.ndrs || data.results || []) as NdrEvent[];
       if (!Array.isArray(batch) || batch.length === 0) break;
       results.push(...batch);
+
+      if ('next_page' in data && data.next_page === null) {
+        break;
+      }
 
       const hasMore =
         Boolean(data.next_page) ||
@@ -223,12 +237,16 @@ export class TmsClient {
     return results;
   }
 
-  async getNdrByAwb(awb: string, apiKey?: string): Promise<NdrEvent | null> {
+  getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  async getNdrByAwb(awb: string, apiKey?: string, baseUrl?: string): Promise<NdrEvent | null> {
     try {
       const { data } = await this.requestJson<Record<string, unknown>>(
         'GET',
-        `/v1/ndrs/${encodeURIComponent(awb)}`,
-        { apiKey, awb },
+        `/v1/ndr?awb=${encodeURIComponent(awb)}`,
+        { apiKey, baseUrl, awb },
       );
       if (data && (data as unknown as NdrEvent).awb) {
         return data as unknown as NdrEvent;
@@ -236,15 +254,29 @@ export class TmsClient {
       if (data.ndr && typeof data.ndr === 'object') {
         return data.ndr as NdrEvent;
       }
-    } catch {
-      // Fallback: search paginated feed if single-item lookup isn't supported
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        const items = data.items as NdrEvent[];
+        return items.find((n) => n.awb === awb || n.ndr_id === awb) || items[0];
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/^TMS HTTP 404\b/.test(msg)) {
+        return null;
+      }
+      // Fallback: search paginated feed if single-item query isn't supported
     }
 
-    const all = await this.listAllNdrs({ apiKey, maxPages: 40 });
+    const all = await this.listAllNdrs({ apiKey, baseUrl, maxPages: 40 });
     return all.find((n) => n.awb === awb || n.ndr_id === awb) || null;
   }
 
-  async checkPincode(pincode: string, apiKey?: string, awb?: string, conversationId?: string | null): Promise<PincodeInfo> {
+  async checkPincode(
+    pincode: string,
+    apiKey?: string,
+    awb?: string,
+    conversationId?: string | null,
+    baseUrl?: string,
+  ): Promise<PincodeInfo> {
     const local = lookupLocalPincode(pincode);
     if (local.source === 'format_check' && !local.serviceable) {
       return local;
@@ -253,7 +285,7 @@ export class TmsClient {
       const { data } = await this.requestJson<Record<string, unknown>>(
         'GET',
         `/v1/pincodes/${encodeURIComponent(local.pincode)}`,
-        { apiKey, awb, conversationId },
+        { apiKey, baseUrl, awb, conversationId },
       );
       const serviceable = Boolean(data.serviceable ?? data.is_serviceable ?? data.available);
       return {
@@ -276,7 +308,7 @@ export class TmsClient {
     action: string,
     path: string,
     payload: Record<string, unknown>,
-    opts?: { apiKey?: string; conversationId?: string | null },
+    opts?: { apiKey?: string; baseUrl?: string; conversationId?: string | null },
   ): Promise<TmsWriteResult> {
     const key = buildIdempotencyKey(awb, action, payload);
     const now = new Date().toISOString();
@@ -327,6 +359,7 @@ export class TmsClient {
     try {
       const { status, data, attempts } = await this.requestJson<Record<string, unknown>>('POST', path, {
         apiKey: opts?.apiKey,
+        baseUrl: opts?.baseUrl,
         body: payload,
         idempotencyKey: key,
         awb,
@@ -396,13 +429,13 @@ export class TmsClient {
   async scheduleReattempt(
     awb: string,
     payload: { date: string; slot: DeliverySlot; reason?: string },
-    opts?: { apiKey?: string; conversationId?: string | null },
+    opts?: { apiKey?: string; baseUrl?: string; conversationId?: string | null },
   ): Promise<TmsWriteResult> {
     return this.executeIdempotentWrite(
       awb,
       'reattempt',
       `/v1/shipments/${encodeURIComponent(awb)}/reattempt`,
-      { awb, date: payload.date, slot: payload.slot, note: payload.reason || 'Customer confirmed via WhatsApp' },
+      { date: payload.date, slot: payload.slot, note: payload.reason || 'Customer confirmed via WhatsApp' },
       opts,
     );
   }
@@ -410,27 +443,27 @@ export class TmsClient {
   async updateAddress(
     awb: string,
     payload: { line1: string; landmark: string; pincode: string; city?: string },
-    opts?: { apiKey?: string; conversationId?: string | null },
+    opts?: { apiKey?: string; baseUrl?: string; conversationId?: string | null },
   ): Promise<TmsWriteResult> {
     return this.executeIdempotentWrite(
       awb,
       'address_update',
       `/v1/shipments/${encodeURIComponent(awb)}/address`,
-      { awb, line1: payload.line1, landmark: payload.landmark, pincode: payload.pincode, city: payload.city || '' },
+      { line1: payload.line1, landmark: payload.landmark, pincode: payload.pincode, city: payload.city || '' },
       opts,
     );
   }
 
   async switchToPrepaid(
     awb: string,
-    amount: number,
-    opts?: { apiKey?: string; conversationId?: string | null },
+    _amount?: number,
+    opts?: { apiKey?: string; baseUrl?: string; conversationId?: string | null },
   ): Promise<TmsWriteResult> {
     return this.executeIdempotentWrite(
       awb,
       'prepaid',
-      `/v1/shipments/${encodeURIComponent(awb)}/prepaid`,
-      { awb, payment_mode: 'PREPAID', amount },
+      `/v1/shipments/${encodeURIComponent(awb)}/payment-mode`,
+      { mode: 'prepaid' },
       opts,
     );
   }
@@ -438,27 +471,27 @@ export class TmsClient {
   async confirmRto(
     awb: string,
     reason: string,
-    opts?: { apiKey?: string; conversationId?: string | null },
+    opts?: { apiKey?: string; baseUrl?: string; conversationId?: string | null },
   ): Promise<TmsWriteResult> {
     return this.executeIdempotentWrite(
       awb,
       'rto',
       `/v1/shipments/${encodeURIComponent(awb)}/rto`,
-      { awb, reason },
+      { reason },
       opts,
     );
   }
 
   async recordOptOut(
     awb: string,
-    phoneHash: string,
-    opts?: { apiKey?: string; conversationId?: string | null },
+    _phoneHash?: string,
+    opts?: { apiKey?: string; baseUrl?: string; conversationId?: string | null },
   ): Promise<TmsWriteResult> {
     return this.executeIdempotentWrite(
       awb,
       'opt_out',
-      '/v1/opt-outs',
-      { awb, phone_ref: phoneHash, channel: 'whatsapp' },
+      `/v1/shipments/${encodeURIComponent(awb)}/opt-out`,
+      {},
       opts,
     );
   }

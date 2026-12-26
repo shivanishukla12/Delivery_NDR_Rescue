@@ -203,3 +203,91 @@ test('address update strips intent prefix, accepts standalone 752054, trims "Nea
     server.close();
   }
 });
+
+test('eval hooks route external grader AWBs to EVAL_TMS_BASE_URL and confirm with "haan ji"', async () => {
+  const { config } = await import('../src/server/config.js');
+  const { TmsClient } = await import('../src/server/tmsClient.js');
+  const { NdrAgent } = await import('../src/server/agent.js');
+  const { createMockTmsRouter } = await import('../src/server/mockTms.js');
+  const express = (await import('express')).default;
+
+  // Spin up a separate "hosted grader sandbox" server
+  const remoteApp = express();
+  remoteApp.use(express.json());
+  const remoteNdr = {
+    ndr_id: 'REMOTE-1',
+    awb: 'DLVREMOTE777',
+    brand: 'boAt',
+    reason_code: 'CUSTOMER_NOT_REACHABLE' as const,
+    courier_remark: 'Phone off',
+    attempt_no: 2,
+    attempted_at: new Date().toISOString(),
+    payment_mode: 'COD' as const,
+    cod_amount: 899,
+    customer: { name: 'Riya Verma', phone: '9988776655', preferred_language: 'en' as const },
+    address: { line1: '9 Park Lane', city: 'Delhi', pincode: '110001' },
+    items: [{ sku: 'R1', name: 'Watch', qty: 1 }],
+  };
+  const remoteMock = createMockTmsRouter({
+    errorRate500: 0,
+    dropWriteResponseRate: 0,
+    rateLimitPerMin: 200,
+    ndrs: [remoteNdr],
+  });
+  remoteApp.use('/v1', remoteMock.router);
+  const remoteServer = http.createServer(remoteApp);
+  await new Promise<void>((resolve) => remoteServer.listen(0, '127.0.0.1', () => resolve()));
+  const remotePort = (remoteServer.address() as { port: number }).port;
+  const remoteBase = `http://127.0.0.1:${remotePort}`;
+
+  // Main app with its own local mock TMS (does NOT contain DLVREMOTE777)
+  const prevEvalBase = config.evalTmsBaseUrl;
+  config.evalTmsBaseUrl = remoteBase;
+  const ctx = createApp({
+    dbPath: ':memory:',
+    useMockTms: true,
+    mockErrorRate500: 0,
+    mockDropWriteRate: 0,
+  });
+  const appServer = http.createServer(ctx.app);
+  await new Promise<void>((resolve) => appServer.listen(0, '127.0.0.1', () => resolve()));
+  const appPort = (appServer.address() as { port: number }).port;
+  const appBase = `http://127.0.0.1:${appPort}`;
+
+  const localTms = new TmsClient({ baseUrl: appBase, apiKey: 'local-key', store: ctx.store, rateLimitPerMin: 200 });
+  Object.assign(ctx.tmsClient, localTms);
+  Object.assign(ctx.agent, new NdrAgent(ctx.store, localTms));
+
+  try {
+    const startRes = await fetch(`${appBase}/api/eval/conversations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ awb: 'DLVREMOTE777', tms_api_key: 'grader-key-123' }),
+    });
+    assert.equal(startRes.status, 200);
+    const startData = (await startRes.json()) as { conversation_id: string };
+    const persisted = ctx.store.getConversation(startData.conversation_id)!;
+    assert.equal(persisted.tms_base_url, remoteBase);
+
+    await fetch(`${appBase}/api/eval/conversations/${startData.conversation_id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'kal shaam ko bhej do' }),
+    });
+    const confirmRes = await fetch(`${appBase}/api/eval/conversations/${startData.conversation_id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'haan ji' }),
+    });
+    assert.equal(confirmRes.status, 200);
+
+    // Write-back must land on the REMOTE sandbox, NOT local mock!
+    assert.equal((remoteMock.state.shipmentActions.get('DLVREMOTE777') || []).length, 1);
+    assert.equal((ctx.mockTmsState!.shipmentActions.get('DLVREMOTE777') || []).length, 0);
+  } finally {
+    config.evalTmsBaseUrl = prevEvalBase;
+    ctx.store.close();
+    appServer.close();
+    remoteServer.close();
+  }
+});

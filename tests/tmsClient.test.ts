@@ -94,3 +94,79 @@ test('TmsClient paginates NDR feed across multiple pages', async () => {
     server.close();
   }
 });
+
+test('TmsClient uses exact live sandbox API contract (GET /v1/ndr, payment-mode, opt-out, no extra awb in bodies)', async () => {
+  const seen: Array<{ method: string; url: string; body: unknown }> = [];
+  const sampleNdr = {
+    ndr_id: 'NDR-C1',
+    awb: 'DLVCONTRACT1',
+    brand: 'boAt',
+    reason_code: 'CUSTOMER_NOT_REACHABLE',
+    courier_remark: 'No answer',
+    attempt_no: 1,
+    attempted_at: new Date().toISOString(),
+    payment_mode: 'COD',
+    cod_amount: 500,
+    customer: { name: 'Test', phone: '9876543210', preferred_language: 'en' },
+    address: { line1: '1 Main St', city: 'Pune', pincode: '411021' },
+    items: [],
+  };
+
+  const client = new TmsClient({
+    baseUrl: 'https://sandbox.example',
+    apiKey: 'contract-key',
+    rateLimitPerMin: 100,
+    maxRetries: 0,
+    fetchImpl: async (input, init) => {
+      const url = String(input);
+      const method = init?.method || 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      seen.push({ method, url, body });
+
+      if (url.includes('/v1/ndr?status=open')) {
+        return new Response(JSON.stringify({ items: [sampleNdr], next_page: null }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/v1/ndr?awb=')) {
+        return new Response(JSON.stringify({ items: [sampleNdr] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+
+  const list = await client.listAllNdrs({ pageSize: 50 });
+  assert.equal(list.length, 1);
+  assert.equal(seen[0].url, 'https://sandbox.example/v1/ndr?status=open&page=1&per_page=50');
+
+  const single = await client.getNdrByAwb('DLVCONTRACT1');
+  assert.equal(single?.awb, 'DLVCONTRACT1');
+  assert.equal(seen[1].url, 'https://sandbox.example/v1/ndr?awb=DLVCONTRACT1');
+
+  await client.scheduleReattempt('DLVCONTRACT1', { date: '2026-12-28', slot: 'evening' });
+  assert.equal(seen[2].url, 'https://sandbox.example/v1/shipments/DLVCONTRACT1/reattempt');
+  assert.equal('awb' in (seen[2].body as Record<string, unknown>), false);
+
+  await client.updateAddress('DLVCONTRACT1', { line1: '2 Main St', landmark: 'Park', pincode: '411021', city: 'Pune' });
+  assert.equal(seen[3].url, 'https://sandbox.example/v1/shipments/DLVCONTRACT1/address');
+  assert.equal('awb' in (seen[3].body as Record<string, unknown>), false);
+
+  await client.switchToPrepaid('DLVCONTRACT1', 500);
+  assert.equal(seen[4].url, 'https://sandbox.example/v1/shipments/DLVCONTRACT1/payment-mode');
+  assert.deepEqual(seen[4].body, { mode: 'prepaid' });
+
+  await client.confirmRto('DLVCONTRACT1', 'Refused');
+  assert.equal(seen[5].url, 'https://sandbox.example/v1/shipments/DLVCONTRACT1/rto');
+  assert.deepEqual(seen[5].body, { reason: 'Refused' });
+
+  await client.recordOptOut('DLVCONTRACT1', 'hash');
+  assert.equal(seen[6].url, 'https://sandbox.example/v1/shipments/DLVCONTRACT1/opt-out');
+  assert.deepEqual(seen[6].body, {});
+});

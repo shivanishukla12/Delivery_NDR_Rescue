@@ -72,12 +72,13 @@ async function runEval() {
       });
     }
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-    const awb = String(body.awb || 'UNKNOWN');
+    const pathMatch = url.match(/\/v1\/shipments\/([^/?]+)/);
+    const awb = pathMatch ? decodeURIComponent(pathMatch[1]) : String(body.awb || 'UNKNOWN');
     const action = url.includes('/reattempt')
       ? 'reattempt'
       : url.includes('/address')
         ? 'address_update'
-        : url.includes('/prepaid')
+        : url.includes('/payment-mode') || url.includes('/prepaid')
           ? 'prepaid'
           : url.includes('/rto')
             ? 'rto'
