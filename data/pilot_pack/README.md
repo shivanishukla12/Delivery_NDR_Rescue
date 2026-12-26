@@ -5,4 +5,4 @@
 - ndr_events.jsonl: 2,000 NDR events as the TMS sandbox seeds them.
 - sample_conversations.jsonl: 300 customer conversations (English, Hindi, Hinglish, Tamil) with the gold outcome for each, for your eval harness. customer_turns are what the customer writes, in order; an empty list means the customer never replies.
 
-TMS sandbox: https://d1koyi9gmfyw6w.cloudfront.net (docs at /). Create a key with POST /v1/sandbox/tenants.
+TMS sandbox (v1.1): https://d2fx6o52qv8n2b.cloudfront.net (docs at /). Create a key with POST /v1/sandbox/tenants.

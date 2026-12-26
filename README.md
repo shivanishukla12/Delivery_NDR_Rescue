@@ -81,11 +81,11 @@ By default (`USE_MOCK_TMS=true`), the app mounts a local fault-injecting replica
 To point at the hosted sandbox once live, update `.env`:
 ```env
 USE_MOCK_TMS=false
-TMS_BASE_URL=https://d1koyi9gmfyw6w.cloudfront.net
+TMS_BASE_URL=https://d2fx6o52qv8n2b.cloudfront.net
 TMS_API_KEY=<created via POST /v1/sandbox/tenants>
 ```
 
-> **Note:** During local testing on 2026-12-21, `d1koyi9gmfyw6w.cloudfront.net` returned DNS NXDOMAIN. The `TmsClient` automatically uses whatever `TMS_BASE_URL` is configured at runtime and switches seamlessly when the host is reachable.
+> **Note:** Updated to the v1.1 hosted sandbox (`https://d2fx6o52qv8n2b.cloudfront.net`). `EVAL_TMS_BASE_URL` routes automated grader AWBs directly to the hosted sandbox while keeping the Ops Console on the local mock when `USE_MOCK_TMS=true`.
 
 ---
 

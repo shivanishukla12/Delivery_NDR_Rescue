@@ -23,7 +23,7 @@ Judges love seeing **steady, real engineering progress across 5 days** instead o
 2. `chore: scaffold project config, types, sqlite store, and pincode directory`
 3. `feat(tms): add resilient client, fault-injecting mock sandbox, and idempotency tests`
 
-**Check today:** Confirm `d1koyi9gmfyw6w.cloudfront.net` status on the hackathon portal (it returned NXDOMAIN on local test—check if a VPN/updated URL was shared in Discord/Slack).
+**Check today:** Confirm `https://d2fx6o52qv8n2b.cloudfront.net` (v1.1 hosted TMS sandbox) status on the hackathon portal.
 
 ---
 
