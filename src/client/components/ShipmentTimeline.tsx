@@ -300,7 +300,7 @@ export const ShipmentTimeline: React.FC<{
         <div className="flex items-center justify-between">
           <h4 className="font-serif text-[13.5px] font-medium text-[#22201C]">What happened</h4>
           <span className="font-mono text-[9.5px] text-[#837B6F]">
-            {conversation.whatsapp_messages_sent} msgs · {conversation.llm_calls} fallback
+            {conversation.whatsapp_messages_sent} msgs · {conversation.llm_calls} model calls
           </span>
         </div>
 

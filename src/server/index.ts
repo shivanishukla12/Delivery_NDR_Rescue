@@ -11,7 +11,15 @@ async function main() {
     console.log(`Dellivery NDR Rescue listening on http://localhost:${config.port}`);
     console.log(`  TMS mode     : ${config.useMockTms ? 'built-in mock sandbox (/v1/*)' : config.tmsBaseUrl}`);
     console.log(`  Eval hooks   : ${config.enableEvalHooks ? 'ENABLED (/api/eval/*)' : 'disabled'}`);
-    console.log(`  LLM fallback : ${config.openAiApiKey ? 'OpenAI' : config.geminiApiKey ? 'Gemini' : 'off (deterministic hybrid)'}`);
+    const llmMode =
+      config.openAiApiKey && config.geminiApiKey
+        ? 'OpenAI -> Gemini'
+        : config.openAiApiKey
+          ? 'OpenAI'
+          : config.geminiApiKey
+            ? 'Gemini'
+            : 'off (deterministic hybrid)';
+    console.log(`  LLM fallback : ${llmMode}`);
 
     void seedDemoData(store, agent)
       .then((seeded) => {
